@@ -165,3 +165,36 @@ export function shellQuote(p: string): string {
   if (p.startsWith('~/')) return '~/' + (p.length > 2 ? q(p.slice(2)) : '')
   return q(p)
 }
+
+/** 文件类型（决定文件列表里的颜色和图标），类似 ls --color 的分类 */
+export type FileKind = 'dir' | 'link' | 'exec' | 'archive' | 'image' | 'media' | 'config' | 'code' | 'doc' | 'log' | 'key' | 'file'
+
+const EXT_KIND: Record<string, FileKind> = {}
+const addKind = (kind: FileKind, exts: string): void => exts.split(' ').forEach((e) => (EXT_KIND[e] = kind))
+addKind('archive', 'zip tar gz tgz bz2 tbz xz txz 7z rar zst lz4 jar war deb rpm apk dmg iso')
+addKind('image', 'png jpg jpeg gif webp svg ico bmp tif tiff heic avif')
+addKind('media', 'mp3 wav flac aac ogg m4a mp4 mkv mov avi webm')
+addKind('config', 'conf cfg ini yaml yml toml json xml env properties plist service timer socket rules htaccess')
+addKind('code', 'sh bash zsh py js mjs cjs ts tsx jsx go rs java kt c h cc cpp hpp cs php rb pl lua sql swift vue html css scss less')
+addKind('doc', 'md txt rst pdf doc docx xls xlsx ppt pptx csv')
+addKind('log', 'log out err')
+addKind('key', 'pem key crt cer csr pub p12 pfx gpg asc')
+
+export function fileKind(f: { name: string; isDir: boolean; isLink?: boolean; perm?: string }): FileKind {
+  if (f.isDir) return 'dir'
+  if (f.isLink) return 'link'
+  const lower = f.name.toLowerCase()
+  if (/^id_(rsa|ed25519|ecdsa|dsa)$/.test(lower) || lower === 'authorized_keys' || lower === 'known_hosts') return 'key'
+  if (/^(dockerfile|makefile|vagrantfile|jenkinsfile)$/.test(lower) || lower === '.env' || /^\.(bashrc|zshrc|profile|bash_profile|vimrc|gitconfig|gitignore|npmrc)$/.test(lower)) return 'config'
+  const dot = lower.lastIndexOf('.')
+  const ext = dot > 0 ? lower.slice(dot + 1) : ''
+  if (/\.log\.\d+(\.gz)?$/.test(lower)) return 'log'
+  const kind = EXT_KIND[ext]
+  // 有执行权限的（脚本、程序）优先显示为可执行，和 ls --color 一致；压缩包、图片等除外
+  if (f.perm && /^-..x|^-.....x|^-........x/.test(f.perm) && (!kind || kind === 'code' || kind === 'file')) return 'exec'
+  return kind ?? 'file'
+}
+
+export const FILE_ICONS: Record<FileKind, string> = {
+  dir: '📁', link: '🔗', exec: '⚙️', archive: '📦', image: '🖼️', media: '🎞️', config: '🛠️', code: '📜', doc: '📄', log: '🧾', key: '🔑', file: '📄'
+}

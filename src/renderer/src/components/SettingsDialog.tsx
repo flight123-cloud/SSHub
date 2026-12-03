@@ -5,8 +5,11 @@ import { Modal } from './Modal'
 import { THEMES, type TermTheme } from '../themes'
 import type { SessionInfo } from '../../../shared/types'
 import { formatAccel } from '../../../shared/keymap'
+import { HighlightSettings } from './HighlightSettings'
+import { useIsDark } from '../settings'
+import { useTerminalTheme } from '../themes'
 
-export type SettingsTab = 'appearance' | 'terminal' | 'behavior' | 'quick' | 'files'
+export type SettingsTab = 'appearance' | 'terminal' | 'behavior' | 'highlight' | 'quick' | 'files'
 type Tab = SettingsTab
 
 const MAC_FONTS: [string, string][] = [
@@ -113,6 +116,7 @@ export function SettingsDialog(props: {
 }) {
   const s = props.settings
   const set = props.onChange
+  const termTheme = useTerminalTheme(s, useIsDark())
   const [tab, setTab] = useState<Tab>(props.initialTab ?? 'appearance')
   const presetValue = FONT_PRESETS.find(([, v]) => v === s.fontFamily)?.[1] ?? 'custom'
   const [customMode, setCustomMode] = useState(presetValue === 'custom')
@@ -155,6 +159,9 @@ export function SettingsDialog(props: {
         </button>
         <button className={tab === 'behavior' ? 'active' : ''} onClick={() => setTab('behavior')}>
           终端行为
+        </button>
+        <button className={tab === 'highlight' ? 'active' : ''} onClick={() => setTab('highlight')}>
+          输出高亮
         </button>
         <button className={tab === 'quick' ? 'active' : ''} onClick={() => setTab('quick')}>
           Quick Terminal
@@ -435,6 +442,8 @@ export function SettingsDialog(props: {
           </Row>
         </div>
       )}
+
+      {tab === 'highlight' && <HighlightSettings s={s} set={set} theme={termTheme.colors} Row={Row} Toggle={Toggle} />}
 
       {tab === 'files' && (
         <div className="set-list">

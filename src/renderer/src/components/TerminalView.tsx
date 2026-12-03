@@ -13,6 +13,7 @@ import type { AppSettings, ConnectRequest, ConnectResult } from '../../../shared
 import { bindConnection, onCommand } from '../bus'
 import { classifySelection, errMsg, shellQuote, type Selected } from '../util'
 import { runAppCommand } from '../keybindings'
+import { OutputHighlighter, buildMatcher } from '../highlight'
 import { ContextMenu, type MenuItem } from './ContextMenu'
 import { Modal } from './Modal'
 import { IS_MAC, k } from '../keys'
@@ -74,6 +75,9 @@ export function TerminalView(props: TerminalViewProps) {
   const wrapRef = useRef<HTMLDivElement>(null)
   /** 每次右键 +1：右键之后不再弹出之前排队的选区工具条 */
   const ctxSeq = useRef(0)
+  /** 输出关键词高亮 */
+  const hlRef = useRef<OutputHighlighter | null>(null)
+  const hlKey = useRef('')
   const [pasteAsk, setPasteAsk] = useState<string | null>(null)
   const [overlay, setOverlay] = useState<string | null>(null)
   const webglRef = useRef<WebglAddon | null>(null)
@@ -267,7 +271,10 @@ export function TerminalView(props: TerminalViewProps) {
       connIdRef.current = res.connId
       unbindRef.current?.()
       unbindRef.current = bindConnection(res.connId, {
-        data: (d) => term.write(d),
+        data: (d) => {
+          const h = hlRef.current
+          term.write(h?.enabled ? h.process(d) : d)
+        },
         close: () => {
           connIdRef.current = null
           term.writeln('\r\n\x1b[33m[连接已断开] 按 Enter 重新连接。\x1b[0m')
@@ -349,6 +356,8 @@ export function TerminalView(props: TerminalViewProps) {
       })
     }
     termRef.current = term
+    hlRef.current = new OutputHighlighter(buildMatcher(st), (s) => term.write(s))
+    hlKey.current = JSON.stringify([st.outputHighlight, st.highlightCategories, st.customHighlights])
     fitRef.current = fit
     searchRef.current = search
     term.open(hostRef.current!)
@@ -504,6 +513,7 @@ export function TerminalView(props: TerminalViewProps) {
       hostEl.removeEventListener('copy', onCopy)
       hostEl.removeEventListener('mousedown', onMouseDown)
       window.clearTimeout(copiedTimer.current)
+      hlRef.current?.dispose()
       window.clearTimeout(quietTimer)
       window.clearTimeout(overlayTimer.current)
       unbindRef.current?.()
@@ -534,6 +544,11 @@ export function TerminalView(props: TerminalViewProps) {
     applyLigatures(st.fontLigatures)
     applyRenderer(st.gpuRendering)
     applyImages(st.terminalImages)
+    const key = JSON.stringify([st.outputHighlight, st.highlightCategories, st.customHighlights])
+    if (key !== hlKey.current) {
+      hlKey.current = key
+      hlRef.current?.setMatcher(buildMatcher(st))
+    }
     doFit()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [props.settings])

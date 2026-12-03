@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { FileEntry } from '../../../shared/types'
-import { formatSize, formatTime } from '../util'
+import { FILE_ICONS, fileKind, formatSize, formatTime } from '../util'
 import { ContextMenu, type MenuItem } from './ContextMenu'
 
 export type Side = 'local' | 'remote'
@@ -241,13 +241,15 @@ export function FilePane(props: FilePaneProps) {
               onDoubleClick={() => props.onOpen(f)}
             >
               <div className="c-name">
-                <span className={'ficon' + (f.isDir ? ' dir' : '')}>{f.isDir ? '📁' : '📄'}</span>
-                <span className="fname">{f.name}</span>
+                <span className={'ficon' + (f.isDir ? ' dir' : '')}>{FILE_ICONS[fileKind(f)]}</span>
+                <span className={'fname k-' + fileKind(f)}>{f.name}</span>
                 {f.isLink && <span className="link-mark">↪</span>}
               </div>
               <div className="c-size">{f.isDir ? '' : formatSize(f.size)}</div>
               <div className="c-time">{formatTime(f.mtime)}</div>
-              <div className="c-perm">{f.perm}</div>
+              <div className="c-perm">
+                <Perm perm={f.perm} />
+              </div>
             </div>
           ))}
       </div>
@@ -256,5 +258,18 @@ export function FilePane(props: FilePaneProps) {
       </div>
       {menu && <ContextMenu {...menu} onClose={() => setMenu(null)} />}
     </div>
+  )
+}
+
+/** 权限分色：r 黄、w 红、x 绿，便于一眼看出可写 / 可执行 */
+function Perm(props: { perm: string }) {
+  return (
+    <span className="perm">
+      {[...props.perm].map((c, i) => (
+        <span key={i} className={c === 'r' ? 'p-r' : c === 'w' ? 'p-w' : c === 'x' || c === 's' || c === 't' ? 'p-x' : c === 'd' || c === 'l' ? 'p-t' : 'p-n'}>
+          {c}
+        </span>
+      ))}
+    </span>
   )
 }
