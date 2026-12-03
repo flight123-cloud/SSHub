@@ -345,6 +345,12 @@ export function SettingsDialog(props: {
           <Row label="选中文字后显示工具条" hint={`松开鼠标时在选区旁显示「复制 · 粘贴 · 查找 · 搜索」等按钮；选中链接、路径、IP 时还会出现对应操作。按住 ${IS_MAC ? 'Option' : 'Alt'} 拖动可以按矩形块选择`}>
             <Toggle checked={s.selectionToolbar} onChange={(v) => set({ selectionToolbar: v })} />
           </Row>
+          <Row label="服务器监控面板" hint="在 SSH 标签页右侧实时显示 CPU、内存、磁盘、GPU、网络和占用最高的进程。只读取 /proc 等系统信息，不需要在服务器上安装任何东西（仅支持 Linux）">
+            <Toggle checked={s.monitorPanel} onChange={(v) => set({ monitorPanel: v })} />
+          </Row>
+          <Row label="侧边栏目录跟随终端" hint="登录后为本次会话加一个提示符钩子（bash / zsh），终端里 cd 后侧边栏「文件」自动切换到当前目录。不修改服务器上的任何文件，你开始输入后才登录完成的情况会自动跳过">
+            <Toggle checked={s.syncTerminalDir} onChange={(v) => set({ syncTerminalDir: v })} />
+          </Row>
           <Row label="允许服务器写入剪贴板" hint="服务器上的 vim、tmux 等程序复制的内容会同步到 Mac 剪贴板（OSC 52）。服务器读取剪贴板始终被禁止">
             <Toggle checked={s.osc52Write} onChange={(v) => set({ osc52Write: v })} />
           </Row>

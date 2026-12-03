@@ -6,6 +6,7 @@ import type { Encoding, FileEntry, Protocol, TextFile, TransferDirection, Transf
 import { decode, encode, isValidUtf8, looksBinary } from './encoding'
 import { friendlyError } from './errors'
 import type { RemoteFs } from './remotefs'
+import type { Client } from 'ssh2'
 
 /** 一个打开的连接：SSH（终端 + SFTP）或 FTP（仅文件） */
 export interface Conn {
@@ -22,6 +23,8 @@ export interface Conn {
   xfer: RemoteFs
   /** 断开连接 */
   end: () => void
+  /** SSH 连接的底层客户端（监控、目录同步用） */
+  client?: Client
   /** 发起这条连接的窗口：终端数据、传输进度只发给它 */
   owner: WebContents
   queue: TransferItem[]

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ConnectRequest, ConnectResult, Protocol, QuickTarget, SessionInfo } from '../../shared/types'
-import { emitCommand, startBus } from './bus'
+import { emitCommand, emitTermInput, startBus } from './bus'
 import { Sidebar } from './components/Sidebar'
 import { SessionDialog } from './components/SessionDialog'
 import { PromptDialog, type PromptOptions } from './components/Modal'
@@ -8,17 +8,20 @@ import { TerminalView, type AttentionKind, type ConnStatus } from './components/
 import { SplitView } from './components/SplitView'
 import { equalize, leaf, leaves, neighbor, newPaneId, removePane, setRatio, splitPane, type PaneNode } from './panes'
 import { FilesView } from './components/FilesView'
+import { MonitorPanel } from './components/MonitorPanel'
+import { RemoteTree } from './components/RemoteTree'
+import { CodeEditor } from './components/CodeEditor'
 import { FtpView } from './components/FtpView'
 import { SettingsDialog, type SettingsTab } from './components/SettingsDialog'
 import { ShortcutsDialog, WhatsNew } from './components/WhatsNew'
 import { ContextMenu, type MenuItem } from './components/ContextMenu'
-import { IconCommand, IconGear, IconHelp, IconMore, IconSearch, IconSparkle, IconSplitDown, IconSplitRight, IconZoom, IconBolt } from './components/Icons'
+import { IconCommand, IconGear, IconHelp, IconMore, IconSearch, IconSparkle, IconSplitDown, IconSplitRight, IconZoom, IconBolt, IconPulse } from './components/Icons'
 import { CommandPalette, type PaletteItem } from './components/CommandPalette'
 import { getSettings, updateSettings, useIsDark, useSettings } from './settings'
 import { useTerminalTheme } from './themes'
 import { IS_MAC, IS_WIN, k } from './keys'
 import { onAppCommand } from './keybindings'
-import { errMsg, parseQuick, uid } from './util'
+import { errMsg, parseQuick, shellQuote, uid } from './util'
 import { groupColor } from './groupColors'
 
 type View = 'terminal' | 'files' | 'split'
@@ -41,7 +44,7 @@ interface Tab {
   /** 文件传输使用这个面板的连接；标签页的状态也取自它 */
   primaryPane: string
   zoomed: string | null
-  panes: Record<string, { status: ConnStatus; conn?: ConnectResult; error?: string }>
+  panes: Record<string, { status: ConnStatus; conn?: ConnectResult; error?: string; cwd?: string }>
   /** 已关闭、等待撤销 */
   closedAt?: number
   /** 后台有提醒（响铃 / 命令完成） */
@@ -143,6 +146,24 @@ export default function App() {
 
   /** 标签页中可见（未关闭）的列表 */
   const visibleTabs = tabs.filter((t) => !t.closedAt)
+  // 侧边栏“文件”：显示当前 SSH 标签页的服务器目录
+  const [sideMode, setSideModeState] = useState<'sessions' | 'files'>(() => {
+    try {
+      return localStorage.getItem('sshub-side-mode') === 'files' ? 'files' : 'sessions'
+    } catch {
+      return 'sessions'
+    }
+  })
+  const setSideMode = (m: 'sessions' | 'files'): void => {
+    setSideModeState(m)
+    try {
+      localStorage.setItem('sshub-side-mode', m)
+    } catch {
+      /* ignore */
+    }
+  }
+  const [editFile, setEditFile] = useState<{ connId: string; path: string } | null>(null)
+  const treeTab = visibleTabs.find((t) => t.key === activeKey && t.protocol === 'ssh' && t.status === 'connected' && t.conn)
 
   const openTab = (tab: Pick<Tab, 'title' | 'protocol' | 'sessionId' | 'quick'>, view?: View): void => {
     const key = uid()
@@ -169,7 +190,7 @@ export default function App() {
   const onPaneStatus = (key: string, pane: string, status: ConnStatus, conn?: ConnectResult, error?: string): void =>
     updateTab(key, (t) => {
       const prev = t.panes[pane]
-      const info = { status, conn: conn ?? (status === 'connected' ? prev?.conn : prev?.conn), error }
+      const info = { status, conn: conn ?? prev?.conn, error, cwd: status === 'connected' && !conn ? prev?.cwd : undefined }
       const panes = { ...t.panes, [pane]: info }
       return pane === t.primaryPane ? { panes, status, conn: info.conn, error } : { panes }
     })
@@ -734,6 +755,32 @@ export default function App() {
         {sidebarOpen && (
           <>
             <div style={{ width: sidebarWidth }} className="sidebar-wrap">
+              <div className="side-switch segmented small" data-side-switch>
+                <button className={sideMode === 'sessions' ? 'active' : ''} onClick={() => setSideMode('sessions')}>
+                  会话
+                </button>
+                <button className={sideMode === 'files' ? 'active' : ''} onClick={() => setSideMode('files')} data-side-files>
+                  文件{treeTab ? ` · ${treeTab.title}` : ''}
+                </button>
+              </div>
+              {sideMode === 'files' ? (
+                <RemoteTree
+                  connId={treeTab?.conn?.connId}
+                  title={treeTab?.title}
+                  homeDir={treeTab?.conn?.homeDir}
+                  cwd={treeTab ? treeTab.panes[treeTab.focusedPane]?.cwd : undefined}
+                  syncEnabled={settings.syncTerminalDir}
+                  onOpenFile={(path) => treeTab?.conn && setEditFile({ connId: treeTab.conn.connId, path })}
+                  onCd={(path) => {
+                    if (!treeTab) return
+                    if (treeTab.view === 'files') updateTab(treeTab.key, { view: 'split' })
+                    emitTermInput(`cd ${shellQuote(path)}\r`)
+                  }}
+                  ask={ask}
+                  confirm={(m, d) => window.api.ui.confirm(m, d)}
+                  notify={(m, e) => void notify(m, e)}
+                />
+              ) : (
               <Sidebar
                 sessions={sessions}
                 connectedIds={connectedIds}
@@ -753,6 +800,7 @@ export default function App() {
                 onDelete={(s) => void deleteSession(s)}
                 onQuick={(t) => void quickConnect(t)}
               />
+              )}
             </div>
             <div className="splitter" onMouseDown={startResize} />
           </>
@@ -839,6 +887,17 @@ export default function App() {
                     {t.status === 'error' && '连接失败'}
                   </span>
                   <span className="grow" />
+                  {t.protocol === 'ssh' && (
+                    <button
+                      className={'tb-btn' + (settings.monitorPanel ? ' on' : '')}
+                      title={settings.monitorPanel ? '收起服务器监控面板' : '显示服务器监控面板（CPU / 内存 / 磁盘 / GPU / 网络）'}
+                      onClick={() => updateSettings({ monitorPanel: !settings.monitorPanel })}
+                      data-monitor-toggle
+                    >
+                      <IconPulse />
+                      <span>监控</span>
+                    </button>
+                  )}
                   {t.protocol === 'ssh' && t.view !== 'files' && (
                     <div className="tool-buttons">
                       <button className="tb-btn" title={`向右拆分终端 (${k('split-right')})`} onClick={() => (setActiveKey(t.key), splitFocused('row'))}>
@@ -899,6 +958,7 @@ export default function App() {
                     />
                   </div>
                 ) : (
+                <div className="tab-body">
                 <div className="tab-content">
                   <div className="term-area" style={{ display: showTerm ? 'flex' : 'none' }}>
                     <SplitView
@@ -921,6 +981,9 @@ export default function App() {
                           onAttention={(kind, msg) => onAttention(t.key, id, kind, msg)}
                           onStatus={(status, conn, error) => onPaneStatus(t.key, id, status, conn, error)}
                           onQuickConnect={(target) => void quickConnect(target)}
+                          onCwd={(cwd) =>
+                            updateTab(t.key, (x) => (x.panes[id] ? { panes: { ...x.panes, [id]: { ...x.panes[id], cwd } } } : {}))
+                          }
                         />
                       )}
                     />
@@ -934,6 +997,16 @@ export default function App() {
                       )}
                     </div>
                   )}
+                </div>
+                {settings.monitorPanel && t.conn && t.status === 'connected' && (
+                  <MonitorPanel
+                    key={t.conn.connId}
+                    connId={t.conn.connId}
+                    active={active}
+                    notify={notify}
+                    onClose={() => updateSettings({ monitorPanel: false })}
+                  />
+                )}
                 </div>
                 )}
               </div>
@@ -951,8 +1024,23 @@ export default function App() {
             openSettings: (tab) => setSettingsOpen(tab),
             splitRight: () => splitFocused('row'),
             openShortcuts: () => setShortcutsOpen(true),
-            canSplit: !!visibleTabs.find((x) => x.key === activeKey && x.protocol === 'ssh' && x.status === 'connected')
+            canSplit: !!visibleTabs.find((x) => x.key === activeKey && x.protocol === 'ssh' && x.status === 'connected'),
+            showMonitor: () => updateSettings({ monitorPanel: true }),
+            showSideFiles: () => {
+              setSidebarOpen(true)
+              setSideMode('files')
+            }
           }}
+        />
+      )}
+      {editFile && (
+        <CodeEditor
+          key={editFile.connId + editFile.path}
+          connId={editFile.connId}
+          path={editFile.path}
+          notify={(m, e) => void notify(m, e)}
+          onSaved={() => {}}
+          onClose={() => setEditFile(null)}
         />
       )}
       {shortcutsOpen && <ShortcutsDialog onClose={() => setShortcutsOpen(false)} />}

@@ -13,6 +13,12 @@ SSHub is an SSH terminal and SFTP / FTP file transfer client for **macOS and Win
 ## Features
 
 - **Session manager (sidebar)**: save servers (protocol, name, group, host, port, user, password); connect later by **double-clicking**, clicking "Connect" or pressing **Enter**; search, collapsible groups, duplicate, edit, delete
+  - **Test connection** before saving: shows login time and the server's OS, or a clear reason it failed
+  - **Group colors**: give a group a color; its sessions and tabs carry it. Right-click groups and sessions for rename, move, copy the `ssh` command and more; drag sessions between groups
+- **Server monitor panel** (right side of SSH tabs, on by default): live CPU (per core), memory / swap, GPU (NVIDIA), network speed, disks and top processes, turning yellow / red above 60% / 85%. Reads `/proc` over the existing connection — nothing to install on the server (Linux only)
+- **Sidebar file tree that follows the terminal**: switch the sidebar to "Files" to browse the server; it jumps to wherever you `cd` in the terminal (bash / zsh, via a per-session prompt hook — no server files are changed). Double-click to edit, right-click → "cd here in terminal", drop files to upload
+- **Output highlighting** (on by default): errors, warnings, success words, IPs, URLs, paths, timestamps and HTTP status codes are colored so you can spot what matters; add your own keywords and colors. Text the program already colored and full-screen apps (vim, top) are left alone
+- **Selection toolbar & smart right-click**: select text to get Copy · Paste · Find · Search; links can be opened, paths `cd`'d into, IPs connected to in one click
 - **Two protocols**
   - **SSH / SFTP**: terminal + file transfer; password, private key (including passphrase-protected keys), SSH agent / default keys
   - **FTP / FTPS**: file transfer; plain FTP, explicit FTPS (FTP over TLS), implicit FTPS, anonymous login, optional skipping of self-signed certificate checks
@@ -45,7 +51,7 @@ SSHub is an SSH terminal and SFTP / FTP file transfer client for **macOS and Win
   - Background tabs show a marker on bell or notification
 - **Command palette**: ⌘P to search sessions / tabs and connect or switch; ⌘⇧P to search and run any action (fuzzy matching — `pdb` finds `prod-db`)
 - **Settings** (⌘,): font, size, line height, cursor style, scrollback, GPU rendering, paste protection, clipboard, right-click behavior, double-click behavior for files and more — changes apply instantly
-- **Dual-pane file manager (SFTP / FTP)**: local on the left, remote on the right
+- **Dual-pane file manager (SFTP / FTP)**: local on the left, remote on the right; names are colored by file type and permission bits are color-coded
   - Double-click a file or use the → / ← buttons to transfer, drag between panes, or drop files from Finder onto the remote pane
   - Upload and download whole folders with progress and speed; transfers can be cancelled
   - Remote: new file / folder, rename, delete, duplicate, move to another folder (or drag onto a folder), change permissions (chmod)

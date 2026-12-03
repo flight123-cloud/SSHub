@@ -243,7 +243,8 @@ export async function connect(req: ConnectRequest, owner: WebContents): Promise<
     owner,
     fs: sftpFs,
     xfer: new SftpFs(client),
-    end: () => client.end()
+    end: () => client.end(),
+    client
   })
   const id = conn.id
 

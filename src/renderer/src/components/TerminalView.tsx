@@ -10,7 +10,7 @@ import { ImageAddon } from '@xterm/addon-image'
 import { LigaturesAddon } from '@xterm/addon-ligatures'
 import type { ITheme } from '@xterm/xterm'
 import type { AppSettings, ConnectRequest, ConnectResult } from '../../../shared/types'
-import { bindConnection, onCommand } from '../bus'
+import { bindConnection, onCommand, onTermInput } from '../bus'
 import { classifySelection, errMsg, shellQuote, type Selected } from '../util'
 import { runAppCommand } from '../keybindings'
 import { OutputHighlighter, buildMatcher } from '../highlight'
@@ -39,6 +39,24 @@ export interface TerminalViewProps {
   onStatus: (status: ConnStatus, info?: ConnectResult, error?: string) => void
   /** 用选中的地址快速连接（user@host / IP） */
   onQuickConnect?: (target: string) => void
+  /** 终端当前目录变化（OSC 7） */
+  onCwd?: (path: string) => void
+}
+
+const READY = '\x1b]1337;SSHubReady\x07'
+/** 让 shell 在每次显示提示符前报告当前目录（OSC 7），只对本次登录生效，不改服务器上的任何文件 */
+const HOOKS: Record<string, string> = {
+  bash: `__sshub_cwd(){ printf '\\e]7;file://%s%s\\a' "$HOSTNAME" "$PWD"; }; PROMPT_COMMAND="__sshub_cwd\${PROMPT_COMMAND:+;$PROMPT_COMMAND}"; printf '\\e]1337;SSHubReady\\a'`,
+  zsh: `__sshub_cwd(){ printf '\\e]7;file://%s%s\\a' "$HOST" "$PWD" }; autoload -Uz add-zsh-hook && add-zsh-hook precmd __sshub_cwd; printf '\\e]1337;SSHubReady\\a'`
+}
+
+interface SyncState {
+  phase: 'idle' | 'wait' | 'hide'
+  kind?: string
+  buf: string
+  decoder?: TextDecoder
+  quiet?: number
+  giveUp?: number
 }
 
 /** 选中区域用更醒目的蓝色（覆盖配色方案里较淡的选区颜色） */
@@ -77,6 +95,8 @@ export function TerminalView(props: TerminalViewProps) {
   const ctxSeq = useRef(0)
   /** 输出关键词高亮 */
   const hlRef = useRef<OutputHighlighter | null>(null)
+  const syncRef = useRef<SyncState>({ phase: 'idle', buf: '' })
+  const osc7Ref = useRef(false)
   const hlKey = useRef('')
   const [pasteAsk, setPasteAsk] = useState<string | null>(null)
   const [overlay, setOverlay] = useState<string | null>(null)
@@ -272,10 +292,22 @@ export function TerminalView(props: TerminalViewProps) {
       unbindRef.current?.()
       unbindRef.current = bindConnection(res.connId, {
         data: (d) => {
-          const h = hlRef.current
-          term.write(h?.enabled ? h.process(d) : d)
+          const sy = syncRef.current
+          if (sy.phase === 'hide') {
+            // 注入目录同步命令期间：隐藏命令回显，直到收到完成标记
+            sy.buf += typeof d === 'string' ? d : sy.decoder!.decode(d, { stream: true })
+            const i = sy.buf.indexOf(READY)
+            if (i < 0) return
+            const rest = sy.buf.slice(i + READY.length)
+            endSync()
+            writeOut('\r\x1b[2K' + rest)
+            return
+          }
+          if (sy.phase === 'wait') armQuiet()
+          writeOut(d)
         },
         close: () => {
+          endSync()
           connIdRef.current = null
           term.writeln('\r\n\x1b[33m[连接已断开] 按 Enter 重新连接。\x1b[0m')
           setStatus('closed')
@@ -285,6 +317,7 @@ export function TerminalView(props: TerminalViewProps) {
       setStatus('connected', res)
       doFit()
       term.focus()
+      startSync(res.connId)
     } catch (e) {
       const msg = errMsg(e)
       term.writeln(`\x1b[31m连接失败：${msg}\x1b[0m`)
@@ -294,6 +327,63 @@ export function TerminalView(props: TerminalViewProps) {
     }
   }
   const authFailedRef = useRef(false)
+
+  const writeOut = (d: Uint8Array | string): void => {
+    const h = hlRef.current
+    termRef.current?.write(h?.enabled ? h.process(d) : d)
+  }
+
+  // ---- 目录同步：登录后提示符安静下来、用户还没输入时，悄悄注入一个提示符钩子 ----
+  const endSync = (): void => {
+    const sy = syncRef.current
+    window.clearTimeout(sy.quiet)
+    window.clearTimeout(sy.giveUp)
+    syncRef.current = { phase: 'idle', buf: '' }
+  }
+  const startSync = (connId: string): void => {
+    endSync()
+    osc7Ref.current = false
+    if (!settingsRef.current.syncTerminalDir || !propsRef.current.onCwd) return
+    const sy: SyncState = { phase: 'wait', buf: '' }
+    syncRef.current = sy
+    // 最多等 10 秒，还没出现提示符就放弃
+    sy.giveUp = window.setTimeout(() => sy.phase === 'wait' && endSync(), 10000)
+    void window.api.ssh
+      .shellKind(connId)
+      .catch(() => '')
+      .then((kind) => {
+        if (syncRef.current !== sy) return
+        sy.kind = kind
+        if (!HOOKS[kind]) endSync()
+        else armQuiet()
+      })
+  }
+  const armQuiet = (): void => {
+    const sy = syncRef.current
+    window.clearTimeout(sy.quiet)
+    sy.quiet = window.setTimeout(() => {
+      const term = termRef.current
+      const id = connIdRef.current
+      if (syncRef.current !== sy || sy.phase !== 'wait' || !sy.kind || !term || !id) return
+      const b = term.buffer.active
+      const line = b.getLine(b.baseY + b.cursorY)?.translateToString(true).trimEnd() ?? ''
+      // 服务器自己已经在报告目录，或者光标所在行不像提示符（例如还在显示欢迎信息、要求输入），都不注入
+      if (osc7Ref.current) return endSync()
+      if (b.type !== 'normal' || !/[$#%>❯➜»]$/.test(line)) return
+      sy.phase = 'hide'
+      sy.decoder = new TextDecoder()
+      window.clearTimeout(sy.giveUp)
+      // 2.5 秒内没收到完成标记：把隐藏的输出原样显示出来
+      sy.giveUp = window.setTimeout(() => {
+        if (syncRef.current !== sy) return
+        const buf = sy.buf
+        endSync()
+        if (buf) writeOut(buf)
+      }, 2500)
+      // 开头加空格：在默认配置下不进入命令历史
+      window.api.ssh.write(id, ' ' + HOOKS[sy.kind] + '\r')
+    }, 700)
+  }
 
   useEffect(() => {
     const st = props.settings
@@ -443,6 +533,21 @@ export function TerminalView(props: TerminalViewProps) {
       const status = exitCode === undefined ? '已完成' : exitCode === 0 ? '执行成功' : `执行失败（退出码 ${exitCode}）`
       attention('command', `${text ? `「${text}」` : '命令'}${status}，用时 ${formatDuration(took)}`)
     }
+    term.parser.registerOscHandler(7, (data) => {
+      const m = /^file:\/\/[^/]*(\/.*)$/.exec(data)
+      if (m) {
+        let path = m[1]
+        try {
+          path = decodeURIComponent(path)
+        } catch {
+          /* 路径里有 % 时保持原样 */
+        }
+        osc7Ref.current = true
+        propsRef.current.onCwd?.(path)
+      }
+      return true
+    })
+    term.parser.registerOscHandler(1337, (data) => data === 'SSHubReady')
     term.parser.registerOscHandler(133, (data) => {
       cmd.osc133 = true
       if (data.startsWith('C')) {
@@ -481,6 +586,8 @@ export function TerminalView(props: TerminalViewProps) {
 
     term.onData((d) => {
       hideBar()
+      // 用户已经开始输入：不再注入目录同步
+      if (syncRef.current.phase === 'wait') endSync()
       const id = connIdRef.current
       // 在提示符处按下回车：记录命令开始（全屏程序如 vim 中按回车不算）
       if (d.includes('\r') && !cmd.osc133 && term.buffer.active.type === 'normal') {
@@ -562,6 +669,16 @@ export function TerminalView(props: TerminalViewProps) {
     }
   }, [props.visible, props.active])
 
+  useEffect(
+    () =>
+      onTermInput((text) => {
+        const id = connIdRef.current
+        if (!propsRef.current.active || !id || statusRef.current !== 'connected') return
+        window.api.ssh.write(id, text)
+        termRef.current?.focus()
+      }),
+    []
+  )
   useEffect(
     () =>
       onCommand((cmd) => {

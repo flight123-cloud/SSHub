@@ -62,3 +62,13 @@ export function onCommand(l: (cmd: string) => void): () => void {
   cmdListeners.add(l)
   return () => cmdListeners.delete(l)
 }
+
+/** 向当前聚焦的终端输入文字（例如侧边栏“在终端 cd 到这里”） */
+const termInputListeners = new Set<(text: string) => void>()
+export function emitTermInput(text: string): void {
+  termInputListeners.forEach((l) => l(text))
+}
+export function onTermInput(l: (text: string) => void): () => void {
+  termInputListeners.add(l)
+  return () => termInputListeners.delete(l)
+}

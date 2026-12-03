@@ -2,6 +2,7 @@ import { app, BrowserWindow, dialog, ipcMain, Menu, shell, clipboard } from 'ele
 import fs from 'fs'
 import path from 'path'
 import type { ApiResult, AppSettings, Encoding, SessionInput } from '../shared/types'
+import { shellKind, startMonitor, stopMonitor } from './monitor'
 import { accelerator, type KeyId } from '../shared/keymap'
 import * as ssh from './ssh'
 import * as ftp from './ftp'
@@ -251,6 +252,9 @@ function registerIpc(): void {
   handle('session:save', (input) => sessionStore.save(input as never))
   handle('session:remove', (id: string) => sessionStore.remove(id))
   handle('session:duplicate', (id: string) => sessionStore.duplicate(id))
+  handle('monitor:start', (id: string) => startMonitor(id))
+  handle('monitor:stop', (id: string) => stopMonitor(id))
+  handle('ssh:shellKind', (id: string) => shellKind(id))
   handle('session:setGroup', (ids: string[], group: string) => sessionStore.setGroup(ids, group))
   handle('session:renameGroup', (from: string, to: string) => sessionStore.renameGroup(from, to))
   handleWithSender('session:test', async (sender, input) => {

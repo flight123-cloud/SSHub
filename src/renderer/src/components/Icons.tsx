@@ -67,3 +67,13 @@ export const IconBolt = (p: P) => (
     <path d="M9 1.5L3.5 9H8l-1 5.5L12.5 7H8z" />
   </Svg>
 )
+export const IconPulse = (p: P) => (
+  <Svg {...p}>
+    <path d="M1.5 8.5h3l1.8-4 3 8 1.9-5h3.3" />
+  </Svg>
+)
+export const IconFolderTree = (p: P) => (
+  <Svg {...p}>
+    <path d="M2 3.5h4l1.3 1.5H14v8H2z" />
+  </Svg>
+)

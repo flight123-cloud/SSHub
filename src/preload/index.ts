@@ -7,6 +7,8 @@ import type {
   Encoding,
   ExternalEditEvent,
   FileEntry,
+  MonitorInfo,
+  MonitorSnapshot,
   TestResult,
   TextFile,
   SessionInfo,
@@ -46,9 +48,19 @@ const api = {
     write: (id: string, data: string) => ipcRenderer.send('ssh:write', id, data),
     resize: (id: string, cols: number, rows: number) => ipcRenderer.send('ssh:resize', id, cols, rows),
     disconnect: (id: string) => call<void>('conn:disconnect', id),
+    /** 登录 shell 名称（bash / zsh / …） */
+    shellKind: (id: string) => call<string>('ssh:shellKind', id),
     onData: (cb: (id: string, data: Uint8Array | string) => void) => on('ssh:data', cb),
     onClosed: (cb: (id: string) => void) => on('ssh:closed', cb),
     onError: (cb: (id: string, msg: string) => void) => on('ssh:error', cb)
+  },
+
+  monitor: {
+    start: (id: string) => call<void>('monitor:start', id),
+    stop: (id: string) => call<void>('monitor:stop', id),
+    onData: (cb: (id: string, s: MonitorSnapshot) => void) => on('monitor:data', cb),
+    onInfo: (cb: (id: string, info: MonitorInfo) => void) => on('monitor:info', cb),
+    onError: (cb: (id: string, msg: string) => void) => on('monitor:error', cb)
   },
 
   ftp: {

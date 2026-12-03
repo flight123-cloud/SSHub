@@ -91,6 +91,37 @@ export interface ConnectResult {
   homeDir: string
 }
 
+/** 服务器监控：系统信息（连接后读取一次） */
+export interface MonitorInfo {
+  os: string
+  kernel: string
+  cpuModel: string
+  hostname: string
+  ips: string[]
+}
+
+/** 服务器监控：每 2 秒一次的数据（字节、百分比） */
+export interface MonitorSnapshot {
+  t: number
+  cpu: number
+  cores: number[]
+  load: number[]
+  /** 运行中 / 总进程数，例如 "2/315" */
+  procs: string
+  uptime: number
+  memTotal: number
+  memUsed: number
+  memCache: number
+  swapTotal: number
+  swapUsed: number
+  /** 网络速度（字节 / 秒） */
+  rx: number
+  tx: number
+  disks: { mount: string; fs: string; total: number; used: number }[]
+  gpus: { index: number; name: string; util: number; memUsed: number; memTotal: number; temp?: number; power?: number }[]
+  top: { pid: number; cpu: number; mem: number; rss: number; name: string }[]
+}
+
 /** 测试连接的结果 */
 export interface TestResult {
   /** 登录耗时（毫秒） */
@@ -244,6 +275,10 @@ export interface AppSettings {
   /** 双击远程文本文件：编辑 / 下载 */
   doubleClickText: 'edit' | 'download'
   showHiddenFiles: boolean
+  /** 右侧服务器监控面板 */
+  monitorPanel: boolean
+  /** 终端目录同步：左侧目录树跟随终端里的 cd（bash / zsh） */
+  syncTerminalDir: boolean
   /** 分组颜色：分组名 → 颜色键（red / orange / yellow / green / blue / purple / gray） */
   groupColors: Record<string, string>
 }
@@ -291,5 +326,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   lastSeenVersion: '',
   doubleClickText: 'edit',
   showHiddenFiles: false,
-  groupColors: {}
+  groupColors: {},
+  monitorPanel: true,
+  syncTerminalDir: true
 }
