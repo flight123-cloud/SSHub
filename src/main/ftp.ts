@@ -1,5 +1,5 @@
 import type { WebContents } from 'electron'
-import type { ConnectRequest, ConnectResult, FtpOptions } from '../shared/types'
+import type { ConnectRequest, ConnectResult, Encoding, FtpOptions, TestResult } from '../shared/types'
 import { register } from './connections'
 import { FtpFs, type FtpConfig } from './ftpfs'
 import { sessionStore } from './store'
@@ -63,4 +63,35 @@ export async function connect(req: ConnectRequest, owner: WebContents): Promise<
     end: () => browse.close()
   })
   return { connId: conn.id, protocol: 'ftp', encoding: cfg.encoding, title, homeDir }
+}
+
+/** FTP 登录测试：登录成功后立即断开 */
+export async function testFtp(c: {
+  host: string
+  port: number
+  username: string
+  password?: string
+  ftp?: FtpOptions
+  encoding?: Encoding
+}): Promise<TestResult> {
+  const o = { ...DEFAULT_FTP, ...c.ftp }
+  const fsx = new FtpFs({
+    host: c.host.trim(),
+    port: Number(c.port) || (o.security === 'implicit' ? 990 : 21),
+    user: o.anonymous ? 'anonymous' : c.username.trim(),
+    password: o.anonymous ? 'anonymous@' : (c.password ?? ''),
+    security: o.security,
+    ignoreCert: o.ignoreCert,
+    encoding: c.encoding ?? 'utf8'
+  })
+  const t0 = Date.now()
+  try {
+    await fsx.open()
+    const ms = Date.now() - t0
+    const home = await fsx.realpath('.').catch(() => '')
+    const sec = o.security === 'none' ? 'FTP' : o.security === 'implicit' ? '隐式 FTPS' : '显式 FTPS'
+    return { ms, server: sec + (home ? ' · 主目录 ' + home : '') }
+  } finally {
+    fsx.close()
+  }
 }

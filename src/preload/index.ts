@@ -7,6 +7,7 @@ import type {
   Encoding,
   ExternalEditEvent,
   FileEntry,
+  TestResult,
   TextFile,
   SessionInfo,
   SessionInput,
@@ -33,7 +34,11 @@ const api = {
     list: () => call<SessionInfo[]>('session:list'),
     save: (input: SessionInput) => call<SessionInfo>('session:save', input),
     remove: (id: string) => call<void>('session:remove', id),
-    duplicate: (id: string) => call<SessionInfo>('session:duplicate', id)
+    duplicate: (id: string) => call<SessionInfo>('session:duplicate', id),
+    setGroup: (ids: string[], group: string) => call<void>('session:setGroup', ids, group),
+    renameGroup: (from: string, to: string) => call<void>('session:renameGroup', from, to),
+    /** 用表单内容（可未保存）测试能否连接 */
+    test: (input: SessionInput) => call<TestResult>('session:test', input)
   },
 
   ssh: {

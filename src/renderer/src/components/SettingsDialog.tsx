@@ -335,6 +335,9 @@ export function SettingsDialog(props: {
           <Row label="选中即复制" hint="在终端里选中文字后自动复制到剪贴板（类似 PuTTY / Xshell）">
             <Toggle checked={s.copyOnSelect} onChange={(v) => set({ copyOnSelect: v })} />
           </Row>
+          <Row label="选中文字后显示工具条" hint={`松开鼠标时在选区旁显示「复制 · 粘贴 · 查找 · 搜索」等按钮；选中链接、路径、IP 时还会出现对应操作。按住 ${IS_MAC ? 'Option' : 'Alt'} 拖动可以按矩形块选择`}>
+            <Toggle checked={s.selectionToolbar} onChange={(v) => set({ selectionToolbar: v })} />
+          </Row>
           <Row label="允许服务器写入剪贴板" hint="服务器上的 vim、tmux 等程序复制的内容会同步到 Mac 剪贴板（OSC 52）。服务器读取剪贴板始终被禁止">
             <Toggle checked={s.osc52Write} onChange={(v) => set({ osc52Write: v })} />
           </Row>

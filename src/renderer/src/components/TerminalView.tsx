@@ -11,10 +11,11 @@ import { LigaturesAddon } from '@xterm/addon-ligatures'
 import type { ITheme } from '@xterm/xterm'
 import type { AppSettings, ConnectRequest, ConnectResult } from '../../../shared/types'
 import { bindConnection, onCommand } from '../bus'
-import { errMsg } from '../util'
+import { classifySelection, errMsg, shellQuote, type Selected } from '../util'
+import { runAppCommand } from '../keybindings'
 import { ContextMenu, type MenuItem } from './ContextMenu'
 import { Modal } from './Modal'
-import { IS_MAC } from '../keys'
+import { IS_MAC, k } from '../keys'
 
 export type ConnStatus = 'connecting' | 'connected' | 'closed' | 'error'
 
@@ -35,6 +36,22 @@ export interface TerminalViewProps {
   /** 每次（重新）连接前调用，返回 null 表示用户取消 */
   prepare: (retryAuth: boolean) => Promise<Omit<ConnectRequest, 'cols' | 'rows'> | null>
   onStatus: (status: ConnStatus, info?: ConnectResult, error?: string) => void
+  /** 用选中的地址快速连接（user@host / IP） */
+  onQuickConnect?: (target: string) => void
+}
+
+/** 选中区域用更醒目的蓝色（覆盖配色方案里较淡的选区颜色） */
+function withSelection(theme: ITheme): ITheme {
+  const bg = theme.background ?? '#000000'
+  const m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})/i.exec(bg)
+  const lum = m ? (0.299 * parseInt(m[1], 16) + 0.587 * parseInt(m[2], 16) + 0.114 * parseInt(m[3], 16)) / 255 : 0
+  return lum > 0.5
+    ? { ...theme, selectionBackground: '#2f6fe44d', selectionInactiveBackground: '#2f6fe426' }
+    : { ...theme, selectionBackground: '#4f8cff66', selectionInactiveBackground: '#4f8cff33' }
+}
+
+const FIND_OPTS = {
+  decorations: { matchOverviewRuler: '#e5c07b', activeMatchColorOverviewRuler: '#f07178', matchBackground: '#5a4a1a', activeMatchBackground: '#8a5a1a' }
 }
 
 export function TerminalView(props: TerminalViewProps) {
@@ -49,7 +66,14 @@ export function TerminalView(props: TerminalViewProps) {
   propsRef.current = props
   const [findOpen, setFindOpen] = useState(false)
   const [findText, setFindText] = useState('')
-  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null)
+  const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null)
+  /** 选中文字后的浮动工具条 */
+  const [selBar, setSelBar] = useState<{ x: number; y: number; below: boolean; sel: Selected; text: string } | null>(null)
+  const [copied, setCopied] = useState<string | null>(null)
+  const copiedTimer = useRef<number | undefined>(undefined)
+  const wrapRef = useRef<HTMLDivElement>(null)
+  /** 每次右键 +1：右键之后不再弹出之前排队的选区工具条 */
+  const ctxSeq = useRef(0)
   const [pasteAsk, setPasteAsk] = useState<string | null>(null)
   const [overlay, setOverlay] = useState<string | null>(null)
   const webglRef = useRef<WebglAddon | null>(null)
@@ -72,6 +96,51 @@ export function TerminalView(props: TerminalViewProps) {
   }
   const pasteFromClipboard = (): void => {
     void navigator.clipboard.readText().then(pasteText)
+  }
+
+  /** 复制并在终端底部短暂提示 */
+  const copyText = (text: string, label = '已复制'): void => {
+    if (!text) return
+    void window.api.ui.copyText(text)
+    const n = [...text].length
+    setCopied(`✓ ${label} ${n} 个字符${text.includes('\n') ? `（${text.split('\n').length} 行）` : ''}`)
+    window.clearTimeout(copiedTimer.current)
+    copiedTimer.current = window.setTimeout(() => setCopied(null), 1400)
+  }
+
+  /** 把文字直接发送到终端（相当于粘贴，但不经过剪贴板） */
+  const sendText = (text: string): void => {
+    pasteText(text)
+    termRef.current?.focus()
+  }
+
+  const findInTerminal = (text: string): void => {
+    setFindText(text)
+    setFindOpen(true)
+    setTimeout(() => searchRef.current?.findNext(text, FIND_OPTS), 0)
+  }
+
+  const webSearch = (text: string): void =>
+    void window.api.app.openUrl('https://www.bing.com/search?q=' + encodeURIComponent(text.trim().slice(0, 200)))
+
+  /** 针对选中内容类型的操作（链接 / 路径 / 地址） */
+  const smartActions = (sel: Selected): MenuItem[] => {
+    if (sel.kind === 'url') return [{ label: '打开链接', icon: '↗', hint: sel.value.replace(/^https?:\/\//, '').slice(0, 28), onClick: () => void window.api.app.openUrl(sel.value) }]
+    if (sel.kind === 'path')
+      return [
+        { label: 'cd 到这个目录', icon: '📂', hint: sel.value.slice(-28), onClick: () => sendText(`cd ${shellQuote(sel.value)}\r`) },
+        { label: '用 less 查看', icon: '📄', onClick: () => sendText(`less ${shellQuote(sel.value)}\r`) },
+        { label: '用 vim 编辑', icon: '✎', onClick: () => sendText(`vim ${shellQuote(sel.value)}\r`) }
+      ]
+    if (sel.kind === 'host' && props.onQuickConnect) {
+      const v = sel.value
+      const target = v.includes('@') ? v : 'root@' + v
+      return [
+        { label: `连接 ${target}`, icon: '▶', onClick: () => props.onQuickConnect?.(target) },
+        { label: `ping ${v.replace(/^.*@/, '').replace(/:\d+$/, '')}`, icon: '◎', onClick: () => sendText(`ping -c 4 ${v.replace(/^.*@/, '').replace(/:\d+$/, '')}\r`) }
+      ]
+    }
+    return []
   }
 
   /** GPU 渲染：WebGL 不可用或上下文丢失时自动退回普通渲染 */
@@ -234,7 +303,7 @@ export function TerminalView(props: TerminalViewProps) {
       // 半透明背景需要；对性能影响很小
       allowTransparency: true,
       macOptionClickForcesSelection: true,
-      theme: props.theme
+      theme: withSelection(props.theme)
     })
     const fit = new FitAddon()
     const search = new SearchAddon()
@@ -242,7 +311,18 @@ export function TerminalView(props: TerminalViewProps) {
     term.loadAddon(fit)
     term.loadAddon(search)
     term.loadAddon(unicode)
-    term.loadAddon(new WebLinksAddon((_e, uri) => window.open(uri)))
+    // 链接：按住 ⌘（Windows / Linux 按 Ctrl）点击才打开，避免选择文字时误触
+    term.loadAddon(
+      new WebLinksAddon((e, uri) => {
+        if (IS_MAC ? e.metaKey : e.ctrlKey) void window.api.app.openUrl(uri)
+      }, { hover: (e, text) => {
+        const el = e.target as HTMLElement | null
+        if (el) el.title = `${IS_MAC ? '⌘' : 'Ctrl'}+点击打开 ${text}`
+      }, leave: (e) => {
+        const el = e.target as HTMLElement | null
+        if (el) el.removeAttribute('title')
+      } })
+    )
     // OSC 52：允许服务器程序（vim / tmux）写入本机剪贴板；读取一律拒绝
     term.loadAddon(
       new ClipboardAddon(undefined, {
@@ -258,7 +338,7 @@ export function TerminalView(props: TerminalViewProps) {
       term.attachCustomKeyEventHandler((e) => {
         if (e.type !== 'keydown' || !e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return true
         if (e.code === 'KeyC' && term.hasSelection()) {
-          void window.api.ui.copyText(term.getSelection())
+          copyText(term.getSelection())
           term.clearSelection()
           e.preventDefault()
           return false
@@ -287,6 +367,39 @@ export function TerminalView(props: TerminalViewProps) {
         if (text) void window.api.ui.copyText(text)
       }, 120)
     })
+
+    // 选中文字后显示浮动工具条（松开鼠标时）
+    const hideBar = (): void => setSelBar((b) => (b ? null : b))
+    term.onSelectionChange(() => {
+      if (!term.hasSelection()) hideBar()
+    })
+    term.onScroll(hideBar)
+    const onMouseUp = (e: MouseEvent): void => {
+      if (e.button !== 0) return
+      const seq = ctxSeq.current
+      setTimeout(() => {
+        if (seq !== ctxSeq.current) return
+        const text = term.getSelection()
+        const wrap = wrapRef.current
+        if (!text.trim() || !wrap || !settingsRef.current.selectionToolbar) return
+        const r = wrap.getBoundingClientRect()
+        const x = Math.max(8, Math.min(e.clientX - r.left, r.width - 8))
+        const yTop = e.clientY - r.top
+        const below = yTop < 56
+        setSelBar({ x, y: below ? yTop + 18 : yTop - 14, below, sel: classifySelection(text), text })
+      }, 0)
+    }
+    const onMouseDown = (e: MouseEvent): void => {
+      if (e.button === 0) hideBar()
+    }
+    // ⌘C / 编辑菜单复制时也给出提示
+    const onCopy = (): void => {
+      const t = term.getSelection()
+      if (t) setTimeout(() => copyText(t), 0)
+    }
+    hostRef.current!.addEventListener('copy', onCopy)
+    hostRef.current!.addEventListener('mouseup', onMouseUp)
+    hostRef.current!.addEventListener('mousedown', onMouseDown)
 
     /* ---------- 提醒：响铃 / 长命令完成 / OSC 通知 ---------- */
     const attention = (kind: AttentionKind, msg: string): void => propsRef.current.onAttention?.(kind, msg)
@@ -358,6 +471,7 @@ export function TerminalView(props: TerminalViewProps) {
     hostEl.addEventListener('paste', onPaste, true)
 
     term.onData((d) => {
+      hideBar()
       const id = connIdRef.current
       // 在提示符处按下回车：记录命令开始（全屏程序如 vim 中按回车不算）
       if (d.includes('\r') && !cmd.osc133 && term.buffer.active.type === 'normal') {
@@ -386,6 +500,10 @@ export function TerminalView(props: TerminalViewProps) {
     return () => {
       ro.disconnect()
       hostEl.removeEventListener('paste', onPaste, true)
+      hostEl.removeEventListener('mouseup', onMouseUp)
+      hostEl.removeEventListener('copy', onCopy)
+      hostEl.removeEventListener('mousedown', onMouseDown)
+      window.clearTimeout(copiedTimer.current)
       window.clearTimeout(quietTimer)
       window.clearTimeout(overlayTimer.current)
       unbindRef.current?.()
@@ -396,7 +514,7 @@ export function TerminalView(props: TerminalViewProps) {
   }, [])
 
   useEffect(() => {
-    if (termRef.current) termRef.current.options.theme = props.theme
+    if (termRef.current) termRef.current.options.theme = withSelection(props.theme)
   }, [props.theme])
 
   // 设置变化时实时生效
@@ -438,7 +556,7 @@ export function TerminalView(props: TerminalViewProps) {
         if (cmd === 'save-output') void saveOutput()
         if (cmd === 'term-copy') {
           const text = termRef.current?.getSelection()
-          if (text) void window.api.ui.copyText(text)
+          if (text) copyText(text)
         }
         if (cmd === 'term-paste') pasteFromClipboard()
       }),
@@ -447,46 +565,86 @@ export function TerminalView(props: TerminalViewProps) {
 
   const findNext = (back = false): void => {
     if (!findText) return
-    const opts = { decorations: { matchOverviewRuler: '#e5c07b', activeMatchColorOverviewRuler: '#f07178', matchBackground: '#5a4a1a', activeMatchBackground: '#8a5a1a' } }
-    if (back) searchRef.current?.findPrevious(findText, opts)
-    else searchRef.current?.findNext(findText, opts)
+    if (back) searchRef.current?.findPrevious(findText, FIND_OPTS)
+    else searchRef.current?.findNext(findText, FIND_OPTS)
   }
 
-  const menuItems: MenuItem[] = [
-    {
-      label: '复制',
-      disabled: !termRef.current?.hasSelection(),
-      onClick: () => void window.api.ui.copyText(termRef.current?.getSelection() ?? '')
-    },
-    {
-      label: '粘贴',
-      onClick: pasteFromClipboard
-    },
-    { label: '全选', onClick: () => termRef.current?.selectAll() },
-    { type: 'separator' },
-    { label: '查找…', onClick: () => setFindOpen(true) },
-    { label: '清屏', onClick: () => termRef.current?.clear() },
-    { label: '将终端输出保存为文件…', onClick: () => void saveOutput() },
-    { type: 'separator' },
-    {
-      label: '重新连接',
-      onClick: () => {
-        if (connIdRef.current) void window.api.ssh.disconnect(connIdRef.current)
-        connIdRef.current = null
-        setTimeout(() => void connect(), 200)
-      }
+  const reconnect = (): void => {
+    if (connIdRef.current) void window.api.ssh.disconnect(connIdRef.current)
+    connIdRef.current = null
+    setTimeout(() => void connect(), 200)
+  }
+
+  /** 右键菜单：根据是否选中了文字、选中的是什么，给出不同的操作 */
+  const buildMenu = (): MenuItem[] => {
+    const term = termRef.current
+    const text = term?.getSelection() ?? ''
+    const has = !!text
+    const sel = classifySelection(text)
+    const short = text.trim().replace(/\s+/g, ' ')
+    const preview = short.length > 18 ? short.slice(0, 18) + '…' : short
+    const multi = text.includes('\n')
+    const items: MenuItem[] = []
+    if (has) items.push({ type: 'header', label: `已选中 ${[...text].length} 个字符${multi ? ` · ${text.split('\n').length} 行` : ''}` })
+    items.push(
+      { label: '复制', icon: '⧉', hint: IS_MAC ? '⌘C' : k('term-copy'), disabled: !has, onClick: () => copyText(text) },
+      ...(multi
+        ? ([{ label: '复制为单行', onClick: () => copyText(text.split('\n').map((l) => l.trim()).filter(Boolean).join(' '), '已复制（单行）') }] as MenuItem[])
+        : []),
+      { label: '粘贴', icon: '📋', hint: IS_MAC ? '⌘V' : k('term-paste'), onClick: pasteFromClipboard },
+      ...(has ? ([{ label: '粘贴选中内容', icon: '↵', hint: '不经过剪贴板', onClick: () => sendText(text) }] as MenuItem[]) : [])
+    )
+    const smart = has ? smartActions(sel) : []
+    if (smart.length) items.push({ type: 'separator' }, ...smart)
+    if (has && !multi && short)
+      items.push(
+        { type: 'separator' },
+        { label: `在终端中查找「${preview}」`, icon: '🔍', onClick: () => findInTerminal(short) },
+        { label: `在浏览器中搜索「${preview}」`, icon: '🌐', onClick: () => webSearch(short) }
+      )
+    items.push(
+      { type: 'separator' },
+      { label: '全选', hint: IS_MAC ? '⌘A' : '', onClick: () => term?.selectAll() },
+      { label: '查找…', icon: '🔍', hint: k('find'), onClick: () => setFindOpen(true) },
+      { label: '清屏', hint: k('clear'), onClick: () => term?.clear() },
+      { label: '将终端输出保存为文件…', hint: k('save-output'), onClick: () => void saveOutput() },
+      { type: 'separator' },
+      { label: '向右拆分', icon: '◫', hint: k('split-right'), onClick: () => runAppCommand('split-right') },
+      { label: '向下拆分', icon: '⊟', hint: k('split-down'), onClick: () => runAppCommand('split-down') },
+      { type: 'separator' },
+      { label: '重新连接', icon: '↻', onClick: reconnect }
+    )
+    return items
+  }
+
+  /** 工具条上的按钮 */
+  const barActions = (bar: NonNullable<typeof selBar>): { label: string; icon: string; title: string; run: () => void; primary?: boolean }[] => {
+    const out: { label: string; icon: string; title: string; run: () => void; primary?: boolean }[] = [
+      { label: '复制', icon: '⧉', title: '复制到剪贴板', run: () => copyText(bar.text), primary: true },
+      { label: '粘贴', icon: '↵', title: '把选中的文字发送到终端（不经过剪贴板）', run: () => sendText(bar.text) }
+    ]
+    const smart = smartActions(bar.sel)[0]
+    if (smart && smart.type !== 'separator' && smart.type !== 'header')
+      out.push({ label: smart.label.replace(/ \S+@\S+$/, ''), icon: smart.icon ?? '', title: smart.label, run: () => smart.onClick?.() })
+    if (!bar.text.includes('\n')) {
+      out.push({ label: '查找', icon: '🔍', title: '在终端里查找这段文字', run: () => findInTerminal(bar.text.trim()) })
+      out.push({ label: '搜索', icon: '🌐', title: '在浏览器中搜索', run: () => webSearch(bar.text) })
     }
-  ]
+    return out
+  }
 
   return (
     <div
+      ref={wrapRef}
       className="terminal-wrap"
       onMouseDown={() => props.onFocus?.()}
       onFocus={() => props.onFocus?.()}
       onContextMenu={(e) => {
         e.preventDefault()
+        ctxSeq.current++
+        setSelBar(null)
         if (props.settings.rightClick === 'paste' && !e.ctrlKey) pasteFromClipboard()
-        else setMenu({ x: e.clientX, y: e.clientY })
+        else setMenu({ x: e.clientX, y: e.clientY, items: buildMenu() })
       }}
     >
       <div ref={hostRef} className="terminal-host" />
@@ -535,7 +693,34 @@ export function TerminalView(props: TerminalViewProps) {
           </button>
         </div>
       )}
-      {menu && <ContextMenu x={menu.x} y={menu.y} items={menuItems} onClose={() => setMenu(null)} />}
+      {selBar && (
+        <div
+          className={'sel-bar' + (selBar.below ? ' below' : '')}
+          style={{ left: selBar.x, top: selBar.y }}
+          onMouseDown={(e) => {
+            e.preventDefault()
+            e.stopPropagation()
+          }}
+          data-sel-bar
+        >
+          {barActions(selBar).map((a) => (
+            <button
+              key={a.label}
+              className={a.primary ? 'primary' : ''}
+              title={a.title}
+              onClick={() => {
+                a.run()
+                setSelBar(null)
+              }}
+            >
+              <span className="sel-icon">{a.icon}</span>
+              {a.label}
+            </button>
+          ))}
+        </div>
+      )}
+      {copied && <div className="copied-chip">{copied}</div>}
+      {menu && <ContextMenu x={menu.x} y={menu.y} items={menu.items} onClose={() => setMenu(null)} />}
     </div>
   )
 }

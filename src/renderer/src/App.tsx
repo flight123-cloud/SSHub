@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ConnectRequest, ConnectResult, Protocol, QuickTarget, SessionInfo } from '../../shared/types'
 import { emitCommand, startBus } from './bus'
 import { Sidebar } from './components/Sidebar'
@@ -19,6 +19,7 @@ import { useTerminalTheme } from './themes'
 import { IS_MAC, IS_WIN, k } from './keys'
 import { onAppCommand } from './keybindings'
 import { errMsg, parseQuick, uid } from './util'
+import { groupColor } from './groupColors'
 
 type View = 'terminal' | 'files' | 'split'
 
@@ -76,7 +77,7 @@ export default function App() {
   const [sessions, setSessions] = useState<SessionInfo[]>([])
   const [tabs, setTabs] = useState<Tab[]>([])
   const [activeKey, setActiveKey] = useState<string | null>(null)
-  const [editing, setEditing] = useState<{ session?: SessionInfo } | null>(null)
+  const [editing, setEditing] = useState<{ session?: SessionInfo; group?: string } | null>(null)
   const [prompt, setPrompt] = useState<{ opts: PromptOptions; resolve: (v: string | null, c: boolean) => void } | null>(null)
   const settings = useSettings()
   const isDark = useIsDark()
@@ -143,7 +144,7 @@ export default function App() {
   /** 标签页中可见（未关闭）的列表 */
   const visibleTabs = tabs.filter((t) => !t.closedAt)
 
-  const openTab = (tab: Pick<Tab, 'title' | 'protocol' | 'sessionId' | 'quick'>): void => {
+  const openTab = (tab: Pick<Tab, 'title' | 'protocol' | 'sessionId' | 'quick'>, view?: View): void => {
     const key = uid()
     const first = newPaneId()
     setTabs((list) => [
@@ -152,7 +153,7 @@ export default function App() {
         ...tab,
         key,
         status: 'connecting',
-        view: tab.protocol === 'ftp' ? 'files' : 'terminal',
+        view: tab.protocol === 'ftp' ? 'files' : (view ?? 'terminal'),
         tree: leaf(first),
         order: [first],
         focusedPane: first,
@@ -263,7 +264,25 @@ export default function App() {
     }
   }
 
-  const connectSession = (s: SessionInfo): void => openTab({ title: s.name, sessionId: s.id, protocol: s.protocol })
+  const connectSession = (s: SessionInfo, view?: View): void =>
+    openTab({ title: s.name, sessionId: s.id, protocol: s.protocol }, view)
+
+  /** 有已连接标签页的会话（侧边栏显示绿点） */
+  const connectedIds = useMemo(
+    () => new Set(tabs.filter((t) => !t.closedAt && t.status === 'connected' && t.sessionId).map((t) => t.sessionId!)),
+    [tabs]
+  )
+  /** 标签页所属分组的颜色 */
+  const tabColor = (t: Tab): string | undefined => {
+    const g = t.sessionId ? sessions.find((x) => x.id === t.sessionId)?.group : undefined
+    return g ? groupColor(settings.groupColors[g]) : undefined
+  }
+  const setGroupColor = (g: string, color: string | null): void => {
+    const next = { ...getSettings().groupColors }
+    if (color) next[g] = color
+    else delete next[g]
+    updateSettings({ groupColors: next })
+  }
 
   const quickConnect = async (text: string): Promise<void> => {
     const q = parseQuick(text)
@@ -671,7 +690,8 @@ export default function App() {
           {visibleTabs.map((t) => (
             <div
               key={t.key}
-              className={'tab' + (t.key === activeKey ? ' active' : '') + (t.attention ? ' attention' : '')}
+              className={'tab' + (t.key === activeKey ? ' active' : '') + (t.attention ? ' attention' : '') + (tabColor(t) ? ' colored' : '')}
+              style={tabColor(t) ? ({ '--group-color': tabColor(t) } as React.CSSProperties) : undefined}
               onMouseDown={(e) => {
                 if (e.button === 1) void closeTab(t.key)
                 else setActiveKey(t.key)
@@ -716,8 +736,15 @@ export default function App() {
             <div style={{ width: sidebarWidth }} className="sidebar-wrap">
               <Sidebar
                 sessions={sessions}
+                connectedIds={connectedIds}
+                groupColors={settings.groupColors}
+                onSetGroupColor={setGroupColor}
+                onChanged={() => void reload()}
+                ask={ask}
+                confirm={(m, d) => window.api.ui.confirm(m, d)}
+                notify={(m, e) => void notify(m, e)}
                 onConnect={connectSession}
-                onNew={() => setEditing({})}
+                onNew={(group) => setEditing({ group })}
                 onEdit={(s) => setEditing({ session: s })}
                 onDuplicate={async (s) => {
                   await window.api.sessions.duplicate(s.id)
@@ -893,6 +920,7 @@ export default function App() {
                           onFocus={() => t.focusedPane !== id && updateTab(t.key, { focusedPane: id })}
                           onAttention={(kind, msg) => onAttention(t.key, id, kind, msg)}
                           onStatus={(status, conn, error) => onPaneStatus(t.key, id, status, conn, error)}
+                          onQuickConnect={(target) => void quickConnect(target)}
                         />
                       )}
                     />
@@ -951,6 +979,7 @@ export default function App() {
       {editing && (
         <SessionDialog
           session={editing.session}
+          defaultGroup={editing.group}
           groups={groups}
           onClose={() => setEditing(null)}
           onSaved={(s, connect) => {

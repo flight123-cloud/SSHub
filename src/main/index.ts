@@ -1,7 +1,7 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, shell, clipboard } from 'electron'
 import fs from 'fs'
 import path from 'path'
-import type { ApiResult, AppSettings, Encoding } from '../shared/types'
+import type { ApiResult, AppSettings, Encoding, SessionInput } from '../shared/types'
 import { accelerator, type KeyId } from '../shared/keymap'
 import * as ssh from './ssh'
 import * as ftp from './ftp'
@@ -251,6 +251,12 @@ function registerIpc(): void {
   handle('session:save', (input) => sessionStore.save(input as never))
   handle('session:remove', (id: string) => sessionStore.remove(id))
   handle('session:duplicate', (id: string) => sessionStore.duplicate(id))
+  handle('session:setGroup', (ids: string[], group: string) => sessionStore.setGroup(ids, group))
+  handle('session:renameGroup', (from: string, to: string) => sessionStore.renameGroup(from, to))
+  handleWithSender('session:test', async (sender, input) => {
+    const c = await sessionStore.credFor(input as SessionInput)
+    return c.protocol === 'ftp' ? ftp.testFtp(c) : ssh.testSsh(c, sender)
+  })
 
   // SSH
   handleWithSender('ssh:connect', (sender, req) => ssh.connect(req as never, sender))
@@ -337,8 +343,8 @@ function registerIpc(): void {
   handle('settings:set', (patch: Partial<AppSettings>) => updateSettings(patch))
   handle('settings:reset', () => resetSettings())
   handle('app:openUrl', (url: string) => {
-    // 只允许打开项目主页等 https 链接
-    if (/^https:\/\/github\.com\/flight123-cloud\/SSHub/i.test(url)) void shell.openExternal(url)
+    // 只交给系统浏览器打开 http / https 链接（终端里的链接、网页搜索、项目主页）
+    if (typeof url === 'string' && /^https?:\/\/[^\s]+$/i.test(url)) void shell.openExternal(url)
   })
   // Windows 顶栏没有菜单栏：左上角按钮弹出应用菜单
   handleWithSender('app:popupMenu', (sender, x, y) => {

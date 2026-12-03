@@ -20,6 +20,9 @@ function dispatch(cmd: string): void {
   listeners.forEach((l) => l(cmd))
 }
 
+/** 从界面里（例如右键菜单）执行一个应用命令，效果等同于按下对应快捷键 */
+export const runAppCommand = dispatch
+
 interface Combo {
   ctrl: boolean
   alt: boolean

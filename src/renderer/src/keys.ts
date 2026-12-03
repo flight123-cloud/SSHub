@@ -9,4 +9,4 @@ export const kx = (macDisplay: string): string => platformKeys(macDisplay, IS_MA
 /** 平台相关的叫法 */
 export const FILE_MANAGER = IS_MAC ? 'Finder' : '资源管理器'
 export const TRASH = IS_MAC ? '废纸篓' : '回收站'
-export const KEYCHAIN = IS_MAC ? 'macOS 钥匙串' : 'Windows 数据保护（DPAPI）'
+export const KEYCHAIN = IS_MAC ? 'macOS 钥匙串' : IS_WIN ? 'Windows 数据保护（DPAPI）' : '系统密钥环'

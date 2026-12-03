@@ -4,7 +4,7 @@ import { createHash } from 'crypto'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import type { ConnectRequest, ConnectResult, Encoding } from '../shared/types'
+import type { ConnectRequest, ConnectResult, Encoding, TestResult } from '../shared/types'
 import { encode, streamDecoder } from './encoding'
 import { knownHosts, sessionStore } from './store'
 import { friendlyError } from './errors'
@@ -76,6 +76,53 @@ function makeHostVerifier(hostPort: string, owner: WebContents) {
   }
 }
 
+/** 建立 SSH 连接所需的凭据（已保存的会话、表单里未保存的内容都可以） */
+export interface SshCred {
+  host: string
+  port: number
+  username: string
+  authType: 'password' | 'key' | 'agent'
+  privateKeyPath?: string
+  password?: string
+  passphrase?: string
+}
+
+function sshConfig(c: SshCred, owner: WebContents): ConnectConfig {
+  const host = c.host.trim()
+  const port = Number(c.port) || 22
+  const cfg: ConnectConfig = {
+    host,
+    port,
+    username: c.username.trim(),
+    readyTimeout: 20000,
+    keepaliveInterval: 30000,
+    keepaliveCountMax: 4,
+    tryKeyboard: true,
+    hostVerifier: makeHostVerifier(`${host}:${port}`, owner)
+  }
+  if (c.authType === 'password') {
+    cfg.password = c.password
+  } else if (c.authType === 'key') {
+    const keyPath = expandHome(c.privateKeyPath || '~/.ssh/id_ed25519')
+    try {
+      cfg.privateKey = fs.readFileSync(keyPath)
+    } catch {
+      throw new Error('无法读取私钥文件：' + keyPath)
+    }
+    if (c.passphrase) cfg.passphrase = c.passphrase
+    if (c.password) cfg.password = c.password
+  } else {
+    // SSH Agent + ~/.ssh 下的默认私钥（与终端里直接 ssh 的行为一致）
+    const agent = agentPath()
+    if (agent) cfg.agent = agent
+    const key = defaultPrivateKey()
+    if (key) cfg.privateKey = key
+    if (!cfg.agent && !cfg.privateKey)
+      throw new Error('未找到可用的密钥：SSH Agent 未运行，~/.ssh 下也没有 id_ed25519 / id_ecdsa / id_rsa')
+  }
+  return cfg
+}
+
 async function buildConfig(
   req: ConnectRequest,
   owner: WebContents
@@ -85,36 +132,7 @@ async function buildConfig(
     if (!s) throw new Error('会话不存在')
     if (s.protocol === 'ftp') throw new Error('这是 FTP 会话')
     const password = req.password || s.plainPassword
-    const cfg: ConnectConfig = {
-      host: s.host,
-      port: s.port,
-      username: s.username,
-      readyTimeout: 20000,
-      keepaliveInterval: 30000,
-      keepaliveCountMax: 4,
-      tryKeyboard: true,
-      hostVerifier: makeHostVerifier(`${s.host}:${s.port}`, owner)
-    }
-    if (s.authType === 'password') {
-      cfg.password = password
-    } else if (s.authType === 'key') {
-      const keyPath = expandHome(s.privateKeyPath || '~/.ssh/id_ed25519')
-      try {
-        cfg.privateKey = fs.readFileSync(keyPath)
-      } catch {
-        throw new Error('无法读取私钥文件：' + keyPath)
-      }
-      if (s.plainPassphrase) cfg.passphrase = s.plainPassphrase
-      if (password) cfg.password = password
-    } else if (s.authType === 'agent') {
-      // SSH Agent + ~/.ssh 下的默认私钥（与终端里直接 ssh 的行为一致）
-      const agent = agentPath()
-      if (agent) cfg.agent = agent
-      const key = defaultPrivateKey()
-      if (key) cfg.privateKey = key
-      if (!cfg.agent && !cfg.privateKey)
-        throw new Error('未找到可用的密钥：SSH Agent 未运行，~/.ssh 下也没有 id_ed25519 / id_ecdsa / id_rsa')
-    }
+    const cfg = sshConfig({ ...s, password, passphrase: s.plainPassphrase }, owner)
     sessionStore.touch(s.id)
     return { cfg, title: s.name, password, encoding: s.encoding ?? 'utf8' }
   }
@@ -141,6 +159,44 @@ async function buildConfig(
     return { cfg, title: `${q.username}@${q.host}`, password: q.password, encoding: q.encoding ?? 'utf8' }
   }
   throw new Error('缺少连接参数')
+}
+
+/** 连接并登录，成功后立即断开；返回耗时与服务器信息 */
+export async function testSsh(c: SshCred, owner: WebContents): Promise<TestResult> {
+  const cfg = sshConfig(c, owner)
+  cfg.readyTimeout = 12000
+  const client = new Client()
+  client.on('keyboard-interactive', (_n, _i, _l, prompts, finish) => finish(prompts.map(() => c.password ?? '')))
+  const t0 = Date.now()
+  try {
+    await new Promise<void>((resolve, reject) => {
+      client.once('ready', () => resolve())
+      client.once('error', (err) => reject(new Error(friendlyError(err))))
+      client.once('close', () => reject(new Error('连接已关闭')))
+      client.connect(cfg)
+    })
+    const ms = Date.now() - t0
+    // 顺便读一下系统信息（失败也不影响结果）
+    const info = await new Promise<string>((resolve) => {
+      const timer = setTimeout(() => resolve(''), 4000)
+      client.exec(
+        'uname -sm 2>/dev/null; (. /etc/os-release 2>/dev/null && echo "$PRETTY_NAME") || sw_vers -productName 2>/dev/null',
+        (err, ch) => {
+          if (err) return resolve('')
+          let out = ''
+          ch.on('data', (d: Buffer) => (out += d.toString()))
+          ch.on('close', () => {
+            clearTimeout(timer)
+            resolve(out)
+          })
+        }
+      )
+    })
+    const lines = info.split('\n').map((l) => l.trim()).filter(Boolean)
+    return { ms, server: lines[1] || lines[0] || '' }
+  } finally {
+    client.end()
+  }
 }
 
 export async function connect(req: ConnectRequest, owner: WebContents): Promise<ConnectResult> {

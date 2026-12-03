@@ -150,12 +150,35 @@ export const sessionStore = {
     return toInfo(copy)
   },
 
+  /** 把一批会话移到某个分组（'' = 未分组） */
+  setGroup(ids: string[], group: string): void {
+    const list = loadAll()
+    for (const s of list) if (ids.includes(s.id)) s.group = group.trim()
+    saveAll(list)
+  },
+
+  renameGroup(from: string, to: string): void {
+    const list = loadAll()
+    for (const s of list) if ((s.group || '') === from) s.group = to.trim()
+    saveAll(list)
+  },
+
   touch(id: string): void {
     const list = loadAll()
     const s = list.find((x) => x.id === id)
     if (s) {
       s.lastUsedAt = Date.now()
       saveAll(list)
+    }
+  },
+
+  /** 把表单内容和已保存的密码合并（表单里没改密码时沿用已保存的） */
+  async credFor(input: SessionInput): Promise<SessionInput> {
+    const saved = input.id ? await this.getSecret(input.id) : undefined
+    return {
+      ...input,
+      password: input.password !== undefined ? input.password : saved?.plainPassword,
+      passphrase: input.passphrase !== undefined ? input.passphrase : saved?.plainPassphrase
     }
   },
 

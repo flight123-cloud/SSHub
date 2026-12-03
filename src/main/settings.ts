@@ -35,6 +35,15 @@ function sanitize(input: Partial<AppSettings>, base: AppSettings): AppSettings {
   out.backgroundOpacity = Math.min(1, Math.max(0.3, out.backgroundOpacity))
   out.quickTerminalHeight = Math.min(95, Math.max(20, Math.round(out.quickTerminalHeight)))
   if (!['system', 'dark', 'light'].includes(out.appearance)) out.appearance = 'system'
+  const isMap = (v: unknown): boolean => !!v && typeof v === 'object' && !Array.isArray(v)
+  if (!isMap(out.groupColors)) out.groupColors = {}
+  if (!isMap(out.highlightCategories)) out.highlightCategories = {}
+  out.customHighlights = Array.isArray(out.customHighlights)
+    ? out.customHighlights
+        .filter((r) => r && typeof r.text === 'string' && typeof r.color === 'string')
+        .slice(0, 100)
+        .map((r) => ({ text: r.text.slice(0, 200), color: r.color, bold: !!r.bold, regex: !!r.regex, ignoreCase: !!r.ignoreCase, wholeWord: r.wholeWord !== false }))
+    : []
   return out
 }
 
@@ -64,7 +73,9 @@ export function updateSettings(patch: Partial<AppSettings>): AppSettings {
 }
 
 export function resetSettings(): AppSettings {
-  cache = defaults()
+  // 分组颜色、已看过的导览版本属于数据而非偏好，恢复默认时保留
+  const prev = getSettings()
+  cache = { ...defaults(), groupColors: prev.groupColors, lastSeenVersion: prev.lastSeenVersion }
   fs.writeFileSync(FILE(), JSON.stringify(cache, null, 2))
   applyNativeTheme(cache)
   broadcast('settings:changed', cache)

@@ -131,3 +131,37 @@ export function localParent(p: string): string {
 export function localBase(p: string): string {
   return p.split(/[\\/]/).filter(Boolean).pop() ?? p
 }
+
+/** 终端中选中文字的类型，用于右键菜单 / 选区工具条给出对应操作 */
+export type Selected =
+  | { kind: 'url'; value: string }
+  | { kind: 'path'; value: string }
+  | { kind: 'host'; value: string }
+  | { kind: 'text'; value: string }
+
+export function classifySelection(raw: string): Selected {
+  const t = raw.trim()
+  if (!t || /[\r\n]/.test(t)) return { kind: 'text', value: raw }
+  // 去掉常见的包裹符号：引号、括号、句末标点
+  const v = t.replace(/^[\s'"`(<\[]+|[\s'"`)>\],;。，]+$/g, '')
+  if (/^(https?|ftp):\/\/\S+$/i.test(v)) return { kind: 'url', value: v }
+  // 路径（允许带 :行号，如编译错误里的 /src/app.c:42）
+  if (/^(~|\.{1,2})?\/[^\s:*?"<>|]*(:\d+){0,2}$/.test(v)) return { kind: 'path', value: v.replace(/(:\d+){1,2}$/, '') }
+  // IP、user@host、常见域名（不把 config.yaml 这类文件名当成域名）
+  const host = v.replace(/:\d{1,5}$/, '')
+  if (
+    /^([\w.-]+@)?(\d{1,3}\.){3}\d{1,3}$/.test(host) ||
+    /^[\w.-]+@[a-z0-9.-]+$/i.test(host) ||
+    /^([a-z0-9-]+\.)+(com|net|org|cn|io|dev|app|cloud|top|xyz|info|me|co|tech|site|online|local|lan|internal|corp|hk|tw|jp|us|uk|de)$/i.test(host)
+  )
+    return { kind: 'host', value: v }
+  return { kind: 'text', value: raw }
+}
+
+/** 生成安全的 shell 参数（单引号包裹；~/ 开头的保留 ~ 展开） */
+export function shellQuote(p: string): string {
+  const q = (s: string): string => "'" + s.replace(/'/g, `'\\''`) + "'"
+  if (p === '~') return '~'
+  if (p.startsWith('~/')) return '~/' + (p.length > 2 ? q(p.slice(2)) : '')
+  return q(p)
+}

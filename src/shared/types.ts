@@ -91,6 +91,14 @@ export interface ConnectResult {
   homeDir: string
 }
 
+/** 测试连接的结果 */
+export interface TestResult {
+  /** 登录耗时（毫秒） */
+  ms: number
+  /** 服务器信息，例如 "Ubuntu 22.04.4 LTS" */
+  server: string
+}
+
 export interface FileEntry {
   name: string
   path: string
@@ -148,6 +156,19 @@ export interface ExternalEditEvent {
   error?: string
 }
 
+/** 用户自定义的输出高亮关键词 */
+export interface HighlightRule {
+  text: string
+  /** red / green / yellow / blue / magenta / cyan / gray / red-bg / yellow-bg / green-bg */
+  color: string
+  bold?: boolean
+  /** 按正则表达式匹配 */
+  regex?: boolean
+  ignoreCase?: boolean
+  /** 只匹配完整单词（默认是） */
+  wholeWord?: boolean
+}
+
 /** 应用设置（保存在 ~/Library/Application Support/SSHub/settings.json） */
 export interface AppSettings {
   // 主题
@@ -178,6 +199,13 @@ export interface AppSettings {
   terminalImages: boolean
   // 终端行为
   copyOnSelect: boolean
+  /** 终端输出关键词高亮 */
+  outputHighlight: boolean
+  /** 内置高亮规则分类的开关（error / warn / ok / level / ip / url / path / time / http），未列出的视为开启 */
+  highlightCategories: Record<string, boolean>
+  customHighlights: HighlightRule[]
+  /** 选中文字后显示浮动工具条（复制 / 粘贴 / 查找 / 搜索） */
+  selectionToolbar: boolean
   /** 粘贴多行内容前确认（远程程序开启了括号粘贴模式时不提示） */
   pasteProtection: boolean
   /** 允许服务器上的程序通过 OSC 52 写入本机剪贴板 */
@@ -216,6 +244,8 @@ export interface AppSettings {
   /** 双击远程文本文件：编辑 / 下载 */
   doubleClickText: 'edit' | 'download'
   showHiddenFiles: boolean
+  /** 分组颜色：分组名 → 颜色键（red / orange / yellow / green / blue / purple / gray） */
+  groupColors: Record<string, string>
 }
 
 /** Windows 的默认等宽字体（macOS 用 DEFAULT_SETTINGS 里的 SF Mono） */
@@ -238,6 +268,10 @@ export const DEFAULT_SETTINGS: AppSettings = {
   fontLigatures: false,
   terminalImages: true,
   copyOnSelect: false,
+  selectionToolbar: true,
+  outputHighlight: true,
+  highlightCategories: {},
+  customHighlights: [],
   pasteProtection: true,
   osc52Write: true,
   optionAsAlt: false,
@@ -256,5 +290,6 @@ export const DEFAULT_SETTINGS: AppSettings = {
   confirmCloseConnected: true,
   lastSeenVersion: '',
   doubleClickText: 'edit',
-  showHiddenFiles: false
+  showHiddenFiles: false,
+  groupColors: {}
 }

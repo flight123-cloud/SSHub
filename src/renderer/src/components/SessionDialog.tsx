@@ -6,6 +6,8 @@ import { errMsg } from '../util'
 
 export function SessionDialog(props: {
   session?: SessionInfo
+  /** 新建时预填的分组 */
+  defaultGroup?: string
   groups: string[]
   onClose: () => void
   onSaved: (s: SessionInfo, connect: boolean) => void
@@ -17,7 +19,7 @@ export function SessionDialog(props: {
   const [anonymous, setAnonymous] = useState(s?.ftp?.anonymous ?? false)
   const [encoding, setEncoding] = useState<Encoding>(s?.encoding ?? 'utf8')
   const [name, setName] = useState(s?.name ?? '')
-  const [group, setGroup] = useState(s?.group ?? '')
+  const [group, setGroup] = useState(s?.group ?? props.defaultGroup ?? '')
   const [host, setHost] = useState(s?.host ?? '')
   const [port, setPort] = useState(String(s?.port ?? 22))
   const [username, setUsername] = useState(s?.username ?? 'root')
@@ -28,6 +30,7 @@ export function SessionDialog(props: {
   const [clearPassword, setClearPassword] = useState(false)
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
+  const [test, setTest] = useState<{ state: 'running' | 'ok' | 'fail'; text: string } | null>(null)
   const isFtp = protocol === 'ftp'
 
   /** 切换协议 / 加密方式时，如果端口还是默认值就跟着改 */
@@ -43,11 +46,13 @@ export function SessionDialog(props: {
     setSecurity(sec)
   }
 
-  const save = async (connect: boolean): Promise<void> => {
-    if (!host.trim()) return setError('请填写主机地址')
-    if (!username.trim() && !(isFtp && anonymous)) return setError('请填写用户名')
+  /** 校验表单并生成提交内容；有错误时显示错误并返回 null */
+  const buildInput = (): SessionInput | null => {
+    setError('')
+    if (!host.trim()) return setError('请填写主机地址'), null
+    if (!username.trim() && !(isFtp && anonymous)) return setError('请填写用户名'), null
     const p = Number(port)
-    if (!Number.isInteger(p) || p < 1 || p > 65535) return setError('端口应为 1-65535')
+    if (!Number.isInteger(p) || p < 1 || p > 65535) return setError('端口应为 1-65535'), null
     const input: SessionInput = {
       id: s?.id,
       protocol,
@@ -64,6 +69,24 @@ export function SessionDialog(props: {
     if (password) input.password = password
     else if (clearPassword) input.password = ''
     if (passphrase) input.passphrase = passphrase
+    return input
+  }
+
+  const runTest = async (): Promise<void> => {
+    const input = buildInput()
+    if (!input) return
+    setTest({ state: 'running', text: `正在连接 ${input.host}:${input.port}…` })
+    try {
+      const r = await window.api.sessions.test(input)
+      setTest({ state: 'ok', text: `连接成功 · ${r.ms} ms${r.server ? ' · ' + r.server : ''}` })
+    } catch (e) {
+      setTest({ state: 'fail', text: errMsg(e) })
+    }
+  }
+
+  const save = async (connect: boolean): Promise<void> => {
+    const input = buildInput()
+    if (!input) return
     setSaving(true)
     try {
       const saved = await window.api.sessions.save(input)
@@ -86,6 +109,11 @@ export function SessionDialog(props: {
       onClose={props.onClose}
       footer={
         <>
+          <button className="test-btn" disabled={test?.state === 'running'} onClick={() => void runTest()} data-test-connection>
+            {test?.state === 'running' ? <span className="spinner" /> : <span className="test-dot" />}
+            测试连接
+          </button>
+          <span className="grow" />
           {error && <span className="form-error">{error}</span>}
           <button onClick={props.onClose}>取消</button>
           <button disabled={saving} onClick={() => save(false)}>
@@ -251,6 +279,13 @@ export function SessionDialog(props: {
           </>
         )}
       </div>
+      {test && (
+        <div className={'test-result ' + test.state} role="status" data-test-result>
+          <span className="test-icon">{test.state === 'ok' ? '✓' : test.state === 'fail' ? '✕' : ''}</span>
+          {test.state === 'running' && <span className="spinner" />}
+          <span>{test.text}</span>
+        </div>
+      )}
       {isFtp && security === 'none' && (
         <div className="warn-note small">明文 FTP 不加密，密码和文件内容在网络上可被截获。服务器支持的话建议选择 FTPS。</div>
       )}
